@@ -1,0 +1,73 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pykzk"
+dynamic = ["version"]
+description = "Nonlinear axisymmetric ultrasound beams and tissue heating: a Python FDA HITU Simulator"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "David Sinden" }]
+keywords = ["acoustics", "ultrasound", "HIFU", "HITU", "nonlinear", "KZK", "bioheat", "thermal dose"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Healthcare Industry",
+]
+dependencies = [
+    "numpy>=2.0",
+    # older numpy reuses the buffers of live local arrays on Python 3.14 (see pyWave3D's README)
+    "numpy>=2.3.2; python_version >= '3.14'",
+    "scipy>=1.11",
+    "beartype>=0.18",
+]
+
+[project.urls]
+Repository = "https://github.com/djps/pyKZK"
+Bug-tracker = "https://github.com/djps/pyKZK/issues"
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.7"]
+# field parameters (IEC 62127-1, 61828, 62359, TS 62556): needs from_axisymmetric_lines
+analysis = ["acoustic-outputs>=0.1"]
+test = ["pytest>=7", "pytest-cov>=5"]
+dev = ["pytest>=7", "pytest-cov>=5", "ruff>=0.17", "mypy>=1.18", "matplotlib>=3.7"]
+
+[project.scripts]
+pykzk = "pykzk.cli:main"
+
+[tool.hatch.version]
+path = "src/pykzk/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pykzk"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["/.github", "/tests", "/v1", "/HITU_Simulator"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = ["slow: end-to-end runs that take more than a few seconds"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+src = ["src", "tests"]
+extend-exclude = ["v1", "HITU_Simulator"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "NPY", "RUF", "ANN"]
+ignore = ["E741", "RUF002", "RUF003", "ANN401"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN"]
+
+[tool.mypy]
+files = ["src/pykzk"]
+ignore_missing_imports = true
