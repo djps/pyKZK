@@ -16,7 +16,9 @@ transcranial run the maximum may be on the skull, while the layer of interest is
 Lengths are converted to metres, as acoustic-outputs takes them; z is measured from the
 transducer, as in the run (z = 0 at the apex of a focused bowl). The field is passed without
 hydrophone averaging, and acoustic-outputs averages over ``Simulation.hydrophone_diameter`` at the
-focus. Install with ``pip install pykzk[analysis]``.
+focus. The heating rate is the run's own absorbed power density on the axis, which includes the
+energy lost at shocks (acoustic-outputs alone would count only the absorption of each harmonic).
+Install with ``pip install pykzk[analysis]``.
 """
 
 from __future__ import annotations
@@ -163,6 +165,7 @@ def field_results(
             sound_speed=c[a:b],
             density=rho[a:b],
             alpha=absorbed[which[a:b]],
+            heating=100 * result.power_density[0, a:b],  # W/m^3, with the losses at shocks
             dx=1e-2 * spacing,
             r_max=1e-2 * radius,
             **common,

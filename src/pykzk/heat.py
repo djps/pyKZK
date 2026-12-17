@@ -89,6 +89,7 @@ def bioheat(
     *,
     heating_time: float = 2.0,
     cooling_time: float = 3.0,
+    duty_cycle: float = 1.0,
     equilibrium: float = 37.0,
     max_dt: float = 0.01,
     r_skip: int = 2,
@@ -100,12 +101,18 @@ def bioheat(
         result: the propagation run.
         heating_time: duration of the sonication [s].
         cooling_time: duration of the cooling that follows [s].
+        duty_cycle: fraction of the sonication for which the source is on, in (0, 1]. The pulses are
+            taken to be short compared with the thermal time scales, so the heating is the absorbed
+            power of the run times the duty cycle. The pulse itself keeps the run's power, so its
+            nonlinear propagation is unchanged: this is not the same as lowering the power.
         equilibrium: body temperature [C].
         max_dt: largest time step [s] (also at most ``heating_time / 100``).
         r_skip, z_skip: the heating grid takes every ``r_skip``-th radial and ``z_skip``-th axial node.
     """
     if heating_time < 0 or cooling_time < 0 or heating_time + cooling_time <= 0:
         raise ValueError("heating and cooling times must be >= 0, with a positive total")
+    if not 0.0 < duty_cycle <= 1.0:
+        raise ValueError(f"duty cycle must be in (0, 1], not {duty_cycle}")
     layers = result.simulation.layers
     r = result.r[::r_skip]
     z = result.z[::z_skip]
@@ -122,7 +129,7 @@ def bioheat(
     laplacian = sp.kron(radial_operator(r), sp.identity(nz)) + sp.kron(sp.identity(nr), axial_operator(nz, dz))
     d = np.tile(diffusivity[layer], nr)
     v = np.tile(perfusion[layer], nr)
-    heating = (coefficient[layer][None, :] * q).ravel()
+    heating = (duty_cycle * coefficient[layer][None, :] * q).ravel()
     operator = sp.diags(d) @ laplacian - sp.diags(v)
 
     duration = heating_time + cooling_time

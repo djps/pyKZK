@@ -26,6 +26,7 @@ import numpy as np
 from pykzk._types import ComplexArray
 
 SourceKind = Literal["piston", "gaussian"]
+Splitting = Literal["lie", "strang"]
 
 #: dB per neper
 DB_PER_NEPER = 20.0 / math.log(10.0)
@@ -207,6 +208,11 @@ class Simulation:
         z_output: axial positions [cm] where radial profiles and waveforms are kept.
         pade_order: 1 for the (1,1) Pade approximant of the wide-angle operator, 2 for (1,2).
         recorded_harmonics: number of harmonics kept on the axis and in the radial profiles.
+        nonlinear_order: 1 for the first-order upwind scheme of the nonlinear step (as the
+            reference), 2 for the second-order MUSCL scheme (:mod:`pykzk.nonlinear`).
+        splitting: how a step combines the nonlinear step N with the linear step L (attenuation
+            and diffraction): ``"lie"``, L(dz) N(dz), as the reference, or ``"strang"``,
+            L(dz/2) N(dz) L(dz/2).
     """
 
     transducer: Transducer = field(default_factory=Transducer)
@@ -217,6 +223,8 @@ class Simulation:
     z_output: tuple[float, ...] = (4.65, 4.95, 5.25)
     pade_order: Literal[1, 2] = 1
     recorded_harmonics: int = 5
+    splitting: Splitting = "strang"
+    nonlinear_order: Literal[1, 2] = 1
 
     def __post_init__(self) -> None:
         if not self.layers:
@@ -230,6 +238,10 @@ class Simulation:
             raise ValueError("hydrophone_diameter must be >= 0")
         if self.pade_order not in (1, 2):
             raise ValueError("pade_order must be 1 or 2")
+        if self.nonlinear_order not in (1, 2):
+            raise ValueError("nonlinear_order must be 1 or 2")
+        if self.splitting not in ("lie", "strang"):
+            raise ValueError(f"splitting must be 'lie' or 'strang', not {self.splitting!r}")
         if self.recorded_harmonics < 1:
             raise ValueError("recorded_harmonics must be >= 1")
         if self.grid.z_max <= self.z_start:

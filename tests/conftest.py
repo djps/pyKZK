@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 import pytest
@@ -53,3 +54,16 @@ def pade_gaussian_axis(w0: float, k: float, dz: float, steps: int, order: int = 
 def small_focused() -> pykzk.Simulation:
     """The reference focused case (water, tissue, water) on a coarse grid with 8 harmonics."""
     return pykzk.Simulation.focused().with_(harmonics=8, z_max=6.0, ppw_r=6, ppw_z=6)
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """With ``PYKZK_NO_SKIPS`` set (CI, with every optional package installed), a skipped test
+    fails the run: a missing or incompatible acoustic-outputs or pyWave3D must not pass unseen."""
+    if not os.environ.get("PYKZK_NO_SKIPS") or exitstatus != 0:
+        return
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    skipped = reporter.stats.get("skipped", []) if reporter is not None else []
+    if skipped:
+        reporter.ensure_newline()
+        reporter.write_line(f"PYKZK_NO_SKIPS: {len(skipped)} tests were skipped", red=True)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED

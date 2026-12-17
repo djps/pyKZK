@@ -2,7 +2,9 @@
 
 Each step of length dz applies, in order, the nonlinear step (:mod:`pykzk.nonlinear`), the
 attenuation and dispersion of each harmonic, exp(-alpha_n dz), and diffraction by the
-wide-angle (Pade) parabolic equation (:mod:`pykzk.operators`). At the interface between two
+wide-angle (Pade) parabolic equation (:mod:`pykzk.operators`). With ``Simulation.splitting``
+``"strang"``, the linear part (attenuation and diffraction, which commute) is split in two
+halves of dz / 2 on either side of the nonlinear step. At the interface between two
 layers the pressure is multiplied by the normal-incidence transmission coefficient
 2 Z2 / (Z1 + Z2).
 """
@@ -222,12 +224,19 @@ def solve(sim: Simulation | None = None, *, source: ComplexArray | None = None) 
     laplacian = transverse_laplacian(grid.r, grid.pml)
     for ii, layer in enumerate(sim.layers):
         k = layer.wavenumber(f)
-        diffraction = DiffractionStep(laplacian, k, dz, kk, order=sim.pade_order)
+        strang = sim.splitting == "strang"
+        h = dz / 2 if strang else dz  # each linear step
+        diffraction = DiffractionStep(laplacian, k, h, kk, order=sim.pade_order)
+        decay = np.exp(-alphas[ii] * h)
         mu = layer.nonlinearity / (2.0 * layer.density * layer.sound_speed**3) * (0.01 * dz / dt)
         cutoff = alphas[ii][0].real * layer.density * layer.sound_speed**2 / max(layer.nonlinearity, 1e-30) / k
-        decay = np.exp(-alphas[ii] * dz)
         for n in range(starts[ii], starts[ii + 1]):
-            p, i_td = burgers_step(q, mu, cutoff) if layer.nonlinearity > 0 else (q.copy(), np.zeros(nr))
+            if strang:
+                q = diffraction(q * decay)
+            if layer.nonlinearity > 0:
+                p, i_td = burgers_step(q, mu, cutoff, sim.nonlinear_order)
+            else:
+                p, i_td = q.copy(), np.zeros(nr)
             p = diffraction(p * decay)
             if not np.all(np.isfinite(p[:, 0])):
                 raise FloatingPointError(f"non-finite pressure at z = {grid.z[n + 1]:.3f} cm")

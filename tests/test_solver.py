@@ -2,6 +2,7 @@ import math
 
 import numpy as np
 import pytest
+from beartype.roar import BeartypeCallHintViolation
 
 import pykzk
 from conftest import gaussian_beam, lossless, pade_gaussian_axis
@@ -13,21 +14,29 @@ def _gaussian_source(sim):
     return np.exp(-(r**2) / sim.transducer.outer_radius**2).astype(complex)
 
 
-@pytest.mark.parametrize("order", [1, 2])
-def test_gaussian_beam_matches_the_exact_pade_march(order):
-    """Unfiltered source: only the radial discretisation separates the march from the exact one."""
-    sim = gaussian_beam(ppw_r=15).with_(pade_order=order)
-    res = pykzk.solve(sim, source=_gaussian_source(sim))
+def exact_march(sim, res, order=1):
+    """The exact Pade march of the solver's linear steps: dz, or two of dz / 2 (Strang)."""
     k = sim.layers[0].wavenumber(1e6)
-    exact = pade_gaussian_axis(0.2, k, res.grid.dz, res.grid.nz, order)
+    dz, nz = res.grid.dz, res.grid.nz
+    if sim.splitting == "strang":
+        return pade_gaussian_axis(0.2, k, dz / 2, 2 * nz - 1, order)[::2]
+    return pade_gaussian_axis(0.2, k, dz, nz, order)
+
+
+@pytest.mark.parametrize("splitting", ["lie", "strang"])
+@pytest.mark.parametrize("order", [1, 2])
+def test_gaussian_beam_matches_the_exact_pade_march(order, splitting):
+    """Unfiltered source: only the radial discretisation separates the march from the exact one."""
+    sim = gaussian_beam(ppw_r=15).with_(pade_order=order, splitting=splitting)
+    res = pykzk.solve(sim, source=_gaussian_source(sim))
     numeric = np.abs(res.axial_harmonics[:, 0]) / abs(res.axial_harmonics[0, 0])
-    assert np.max(np.abs(numeric - exact)) < 1e-3
+    assert np.max(np.abs(numeric - exact_march(sim, res, order))) < 1e-3
 
 
 def test_filtered_gaussian_beam():
     sim = gaussian_beam(ppw_r=15)
     res = pykzk.solve(sim)
-    exact = pade_gaussian_axis(0.2, sim.layers[0].wavenumber(1e6), res.grid.dz, res.grid.nz)
+    exact = exact_march(sim, res)
     numeric = np.abs(res.axial_harmonics[:, 0]) / abs(res.axial_harmonics[0, 0])
     assert np.max(np.abs(numeric - exact)) < 3e-3
 
@@ -37,7 +46,7 @@ def test_gaussian_beam_converges_at_second_order():
     for ppw in (8, 16):
         sim = gaussian_beam(ppw_r=ppw, z_max=2.0)
         res = pykzk.solve(sim, source=_gaussian_source(sim))
-        exact = pade_gaussian_axis(0.2, sim.layers[0].wavenumber(1e6), res.grid.dz, res.grid.nz)
+        exact = exact_march(sim, res)
         errors.append(np.max(np.abs(np.abs(res.axial_harmonics[:, 0]) / abs(res.axial_harmonics[0, 0]) - exact)))
     assert errors[0] / errors[1] > 3.0
 
@@ -214,3 +223,49 @@ def test_focused_piston_matches_oneil(radius, order, tol):
     numeric = np.abs(res.axial_harmonics[far, 0])
     assert np.max(np.abs(numeric - exact)) < tol * exact.max()
     assert numeric.max() == pytest.approx(exact.max(), rel=0.025)
+
+
+def test_strang_splitting_is_more_accurate(small_focused):
+    """A nonlinear, absorbing, diffracting beam: on the last plane, against a run with steps 16
+    times smaller, Strang splitting is second order where the step is coarse, and several times
+    more accurate than Lie splitting at the same step (mostly because each half of its linear step
+    is more accurate than one whole Pade step)."""
+    sim = small_focused.with_(ppw_r=4, hydrophone_diameter=0.0)
+
+    def last(splitting, ppw):
+        res = pykzk.solve(sim.with_(splitting=splitting, ppw_z=ppw))
+        return res.lines[res.grid.nz - 1]
+
+    ref = last("strang", 80)
+
+    def error(splitting, ppw):
+        return np.linalg.norm(last(splitting, ppw) - ref) / np.linalg.norm(ref)
+
+    strang = [error("strang", ppw) for ppw in (5, 10)]
+    assert strang[0] / strang[1] > 3.0
+    assert strang[1] < 0.4 * error("lie", 10)
+
+
+def test_second_order_nonlinear_step_converges(small_focused):
+    """With the second-order nonlinear step, the march converges at second order where the step is
+    coarse; the upwind step converges to a field that its numerical diffusion in tau has smoothed,
+    far from the second-order one with so few harmonics."""
+    sim = small_focused.with_(ppw_r=4, hydrophone_diameter=0.0)
+
+    def last(order, ppw):
+        res = pykzk.solve(sim.with_(nonlinear_order=order, ppw_z=ppw))
+        return res.lines[res.grid.nz - 1]
+
+    ref = last(2, 80)
+
+    def error(order, ppw):
+        return np.linalg.norm(last(order, ppw) - ref) / np.linalg.norm(ref)
+
+    second = [error(2, ppw) for ppw in (5, 10)]
+    assert second[0] / second[1] > 3.0
+    assert 5 * second[1] < error(1, 40)
+
+
+def test_unknown_splitting():
+    with pytest.raises((ValueError, BeartypeCallHintViolation), match="splitting"):  # beartype checks the Literal first
+        pykzk.Simulation(splitting="godunov")

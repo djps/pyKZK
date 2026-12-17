@@ -75,6 +75,20 @@ def test_focused_sonication_makes_a_lesion(small_focused):
     assert r == 0 and 4.0 < out.z[z] < 5.5
 
 
+def test_duty_cycle_scales_the_temperature_rise(run):
+    full = pykzk.bioheat(run, heating_time=0.5, cooling_time=0.5)
+    pulsed = pykzk.bioheat(run, heating_time=0.5, cooling_time=0.5, duty_cycle=0.02)
+    # the equation is linear in the source
+    np.testing.assert_allclose(pulsed.max_temperature - 37.0, 0.02 * (full.max_temperature - 37.0), atol=1e-12)
+    np.testing.assert_allclose(pulsed.peak_temperature - 37.0, 0.02 * (full.peak_temperature - 37.0), atol=1e-12)
+
+
+@pytest.mark.parametrize("duty_cycle", [0.0, -0.5, 1.5])
+def test_invalid_duty_cycle(run, duty_cycle):
+    with pytest.raises(ValueError, match="duty cycle"):
+        pykzk.bioheat(run, duty_cycle=duty_cycle)
+
+
 def test_invalid_times(run):
     with pytest.raises(ValueError):
         pykzk.bioheat(run, heating_time=0.0, cooling_time=0.0)

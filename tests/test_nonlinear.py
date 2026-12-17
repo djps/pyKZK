@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.special import jv
 
-from pykzk.nonlinear import burgers_step, peak_pressures, to_frequency_domain, to_time_domain
+from pykzk.nonlinear import burgers_step, godunov_flux, peak_pressures, to_frequency_domain, to_time_domain
 
 
 def reference_tdnl(u, kk, c, cutoff):
@@ -53,12 +53,13 @@ def test_time_domain_of_a_single_harmonic():
     np.testing.assert_allclose(w, 2.0 * np.cos(2 * np.pi * t - 0.3), atol=1e-12)
 
 
-def test_shock_front_is_a_rising_edge_in_time():
+@pytest.mark.parametrize("order", [1, 2])
+def test_shock_front_is_a_rising_edge_in_time(order):
     """A compression shock: the pressure jumps up as time increases."""
     u = np.zeros((1, 64), dtype=complex)
     u[0, 0] = 1.0
     for _ in range(100):  # sigma = 2 mu (omega dt) steps = 2 * 0.2 * (2 pi / 128) * 100 ~ 2
-        u, _ = burgers_step(u, 0.2, 0.0)
+        u, _ = burgers_step(u, 0.2, 0.0, order)
     slope = np.diff(to_time_domain(u)[0], append=to_time_domain(u)[0, :1])
     assert slope.max() > 5 * -slope.min()
 
@@ -76,21 +77,23 @@ def test_matches_the_reference_algorithm():
     np.testing.assert_array_equal(out[2], u[2])
 
 
-def test_linear_cases_are_unchanged():
+@pytest.mark.parametrize("order", [1, 2])
+def test_linear_cases_are_unchanged(order):
     u = np.ones((3, 1), dtype=complex)
-    out, i_td = burgers_step(u, 1.0, 0.0)
+    out, i_td = burgers_step(u, 1.0, 0.0, order)
     np.testing.assert_array_equal(out, u)
     assert np.all(i_td == 0)
     u = np.ones((3, 4), dtype=complex) * 1e-9
-    out, _ = burgers_step(u, 1.0, 1.0)
+    out, _ = burgers_step(u, 1.0, 1.0, order)
     np.testing.assert_array_equal(out, u)
 
 
-def test_shocks_dissipate_energy_and_conserve_the_mean():
+@pytest.mark.parametrize("order", [1, 2])
+def test_shocks_dissipate_energy_and_conserve_the_mean(order):
     u = np.zeros((1, 32), dtype=complex)
     u[0, 0] = 1.0
     for _ in range(200):  # well beyond the shock distance
-        u, i_td = burgers_step(u, 0.05, 0.0)
+        u, i_td = burgers_step(u, 0.05, 0.0, order)
         assert i_td[0] >= -1e-12
     w = to_time_domain(u)
     assert abs(w.mean()) < 1e-12
@@ -113,6 +116,44 @@ def test_fubini_solution_before_the_shock(kk):
     fubini = 2 * jv(n, n * sigma) / (n * sigma)
     # the upwind scheme is first order in tau: the error falls as 1/K
     np.testing.assert_allclose(np.abs(u[0, :3]) / p0, fubini, rtol=2.5 / kk)
+
+
+def test_fubini_solution_at_second_order():
+    """The second-order scheme before the shock: the error falls as 1/K^2, and at K = 64 it is a
+    hundred times smaller than the upwind scheme's."""
+    rho, c, beta, f, p0 = 1000.0, 1500.0, 3.5, 1e6, 1e6
+    shock = rho * c**3 / (beta * 2 * math.pi * f * p0)
+    sigma, steps = 0.5, 400
+    n = np.arange(1, 4)
+    fubini = 2 * jv(n, n * sigma) / (n * sigma)
+    errors = {}
+    for kk in (32, 64):
+        for order in (1, 2):
+            mu = beta / (2 * rho * c**3) * (sigma * shock / steps) * f * 2 * kk
+            u = np.zeros((1, kk), dtype=complex)
+            u[0, 0] = p0
+            for _ in range(steps):
+                u, _ = burgers_step(u, mu, 0.0, order)
+            errors[kk, order] = np.abs(np.abs(u[0, :3]) / p0 - fubini).max()
+    assert errors[64, 2] < 0.3 / 64**2
+    assert errors[32, 2] / errors[64, 2] > 3.5  # second order in tau
+    assert errors[64, 2] < errors[64, 1] / 100
+
+
+def test_godunov_flux():
+    """The exact flux of the concave -w^2 (characteristic speed -2w): upwind where w keeps its
+    sign; 0 across a rarefaction through w = 0 (left > 0 > right); across a shock (left < right)
+    the flux of the state upwind of it, -max(left^2, right^2)."""
+    left = np.array([1.0, 2.0, -1.0, -2.0, -1.0, 2.0, 1.0, -3.0])
+    right = np.array([2.0, 1.0, -2.0, -1.0, 1.0, -1.0, -3.0, 1.0])
+    # w > 0 moves to smaller tau: the flux is that of the right state; w < 0, of the left state
+    expected = [-4.0, -1.0, -1.0, -4.0, -1.0, 0.0, 0.0, -9.0]
+    np.testing.assert_array_equal(godunov_flux(left, right), expected)
+
+
+def test_unknown_order():
+    with pytest.raises(ValueError, match="order"):
+        burgers_step(np.ones((1, 4), dtype=complex), 0.1, 0.0, order=3)
 
 
 def test_peak_pressures():

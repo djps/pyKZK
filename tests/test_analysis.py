@@ -1,5 +1,6 @@
 """Field parameters by acoustic-outputs, from the axis, the (r, z) maps and the radial lines of a run."""
 
+import dataclasses
 import json
 
 import numpy as np
@@ -7,6 +8,7 @@ import pytest
 
 import pykzk
 from pykzk.cli import main
+from pykzk.hydrophone import average, axial_weights
 from pykzk.solver import AXIS_OVERSAMPLING, FACE_DISTANCE, LineKeeper, fine_waveform, layer_starts
 
 ao = pytest.importorskip("acoustic_outputs")
@@ -93,12 +95,14 @@ def test_total_matches_the_run(run, results, metrics):
     assert m["focus"]["intensity"] == pytest.approx(run.intensity[0, i], rel=1e-9)
     assert m["power_source"] == pytest.approx(run.simulation.transducer.power, rel=1e-4)
     j = total.focal_index
-    pp = run.p_positive[:, j]
+    pp = np.array([fine_waveform(u).max() for u in run.lines[j]])  # p+ between the run's 2K samples
     assert m["focal_width_x_6dB"] == pytest.approx(1e-2 * width_at(run.r, pp, pp[0] / 2), rel=0.01)
     assert m["focal_area_6dB"] > 0
     assert m["focal_shift"] == pytest.approx(1e-2 * (run.z[j] - run.simulation.transducer.focus))
-    # the simulated hydrophone at the focus, as the run's own averaging
-    assert m["iec"]["hydrophone"]["p_c"] == pytest.approx(run.p_c[j], rel=0.02)
+    # the simulated hydrophone at the focus, as the run's own averaging (with the crest refined)
+    radius = 0.1 * run.simulation.hydrophone_diameter / 2
+    averaged = average(axial_weights(run.r, radius), run.lines[j])
+    assert m["iec"]["hydrophone"]["p_c"] == pytest.approx(fine_waveform(averaged).max(), rel=0.02)
     assert m["iec"]["hydrophone"]["diameter"] == pytest.approx(2e-4)
 
 
@@ -117,12 +121,19 @@ def test_layers(run, results, metrics):
     assert metrics["layer0"]["power_source"] == pytest.approx(metrics["total"]["power_source"])
 
 
-def test_heating_rate():
-    """The heating rate of acoustic-outputs is the run's absorbed power density (linear run)."""
+def test_heating_rate(run, results):
+    """The heating rate is the run's own absorbed power density, with the losses at shocks; without
+    it, acoustic-outputs counts the absorption of each harmonic, which is the same in a linear run."""
+    total = results["total"]
+    np.testing.assert_allclose(total.axial_heating, 100 * run.power_density[0], rtol=1e-12)
+    harmonics_only = dataclasses.replace(total, heating=None).axial_heating
+    i = total.focal_index
+    assert total.axial_heating[i] > 1.05 * harmonics_only[i]  # the focus has shocked
+    np.testing.assert_allclose(total.axial_heating[:10], harmonics_only[:10], rtol=1e-6)  # not yet
+
     sim = pykzk.Simulation.focused().with_(harmonics=1, z_max=6.0, ppw_r=4, ppw_z=4)
-    run = pykzk.solve(sim)
-    total = field_results(run)["total"]
-    np.testing.assert_allclose(total.axial_heating, 100 * run.power_density[0], rtol=1e-9)
+    linear = field_results(pykzk.solve(sim))["total"]
+    np.testing.assert_allclose(linear.axial_heating, dataclasses.replace(linear, heating=None).axial_heating, rtol=1e-9)
 
 
 def test_options(run, metrics, tmp_path):

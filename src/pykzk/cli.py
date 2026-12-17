@@ -15,6 +15,14 @@ from pykzk.heat import bioheat
 PRESETS = {"focused": Simulation.focused, "planar": Simulation.planar, "gaussian": Simulation.gaussian}
 
 
+def fraction(text: str) -> float:
+    """A number in (0, 1], for argparse."""
+    value = float(text)
+    if not 0.0 < value <= 1.0:
+        raise argparse.ArgumentTypeError(f"must be in (0, 1], not {text}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pykzk", description="Nonlinear axisymmetric HITU beams and heating.")
     parser.add_argument("preset", nargs="?", default="focused", choices=sorted(PRESETS), help="reference case to run")
@@ -24,9 +32,26 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ppw-r", type=float, help="radial points per wavelength")
     parser.add_argument("--ppw-z", type=float, help="axial points per wavelength")
     parser.add_argument("--pade-order", type=int, choices=(1, 2), help="order of the wide-angle Pade step")
+    parser.add_argument(
+        "--nonlinear-order",
+        type=int,
+        choices=(1, 2),
+        help="1 (default): upwind nonlinear step, as the reference; 2: second-order MUSCL",
+    )
+    parser.add_argument(
+        "--splitting",
+        choices=("strang", "lie"),
+        help="strang (default): half linear steps either side of the nonlinear step; lie: as the reference",
+    )
     parser.add_argument("--bioheat", action="store_true", help="also compute heating and thermal dose")
     parser.add_argument("--heating-time", type=float, default=2.0, help="sonication time [s] (default 2)")
     parser.add_argument("--cooling-time", type=float, default=3.0, help="cooling time [s] (default 3)")
+    parser.add_argument(
+        "--duty-cycle",
+        type=fraction,
+        default=1.0,
+        help="fraction of the sonication for which the source is on, in (0, 1] (default 1)",
+    )
     parser.add_argument("-o", "--output", type=Path, help="write the fields to this .npz file")
     parser.add_argument("--plot", type=Path, metavar="DIR", help="save the figures as PNG files in DIR")
     parser.add_argument(
@@ -45,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(message)s")
     sim = PRESETS[args.preset]()
     changes: dict[str, object] = {}
-    for name in ("harmonics", "z_max", "ppw_r", "ppw_z", "pade_order"):
+    for name in ("harmonics", "z_max", "ppw_r", "ppw_z", "pade_order", "splitting", "nonlinear_order"):
         value = getattr(args, name)
         if value is not None:
             changes[name] = value
@@ -59,7 +84,9 @@ def main(argv: list[str] | None = None) -> int:
     summary: dict[str, object] = {"preset": args.preset, "nr": result.grid.nr, "nz": result.grid.nz, **result.summary()}
     bio = None
     if args.bioheat:
-        bio = bioheat(result, heating_time=args.heating_time, cooling_time=args.cooling_time)
+        bio = bioheat(
+            result, heating_time=args.heating_time, cooling_time=args.cooling_time, duty_cycle=args.duty_cycle
+        )
         summary["max_temperature_C"] = float(bio.max_temperature.max())
         summary["lesion_volume_cm3"] = bio.lesion_volume()
     if args.output is not None:
